@@ -4,26 +4,33 @@
 const char *ssid = "IZZI-5A33";
 const char *password = "MMZfEacL";
 
-// ======= CONFIGURACIÓN DEL LED =======
-const int led = 4;
+// ======= CONFIGURACIÓN DE PINES =======
+const int ledPin = 4;       // LED conectado al GPIO4
+const int sensorPin = 33;   // LM35 conectado al GPIO33 (ADC válido)
+
+// ======= SERVIDOR WEB =======
 WiFiServer server(80);
+
+// ======= VARIABLES =======
+float temperatura = 0.0;
+const float umbral = 30.0;
+bool ledEncendido = false;
 
 void setup() {
   Serial.begin(115200);
-  pinMode(led, OUTPUT);
-  digitalWrite(led, LOW);
+  pinMode(ledPin, OUTPUT);
+  digitalWrite(ledPin, HIGH); // LED apagado al inicio (invertido)
 
-  Serial.println();
-  Serial.print("Conectando a ");
+  Serial.print("Conectando a WiFi ");
   Serial.println(ssid);
-
   WiFi.begin(ssid, password);
+
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
   }
 
-  Serial.println("\n✅ WiFi conectado");
+  Serial.println("\n✅ Conectado al WiFi");
   Serial.print("🌐 IP del servidor: ");
   Serial.println(WiFi.localIP());
 
@@ -31,131 +38,123 @@ void setup() {
 }
 
 void loop() {
+  // === Lectura del sensor LM35 ===
+  int lectura = analogRead(sensorPin);
+  temperatura = (lectura * 3.3 / 4095.0) * 100.0;
+  Serial.printf("🌡️ Temperatura actual: %.2f °C\n", temperatura);
+
   WiFiClient client = server.available();
-  if (client) {
-    Serial.println("💻 Nuevo cliente conectado");
-    String currentLine = "";
-    String header = "";
+  if (!client) return;
 
-    while (client.connected()) {
-      if (client.available()) {
-        char c = client.read();
-        header += c;
+  String header = "";
+  String currentLine = "";
 
-        if (c == '\n') {
-          if (currentLine.length() == 0) {
-            // ----- CONTROL LED -----
-            if (header.indexOf("GET /ON") >= 0) {
-              digitalWrite(led, HIGH);
-            } else if (header.indexOf("GET /OFF") >= 0) {
-              digitalWrite(led, LOW);
-            }
+  while (client.connected()) {
+    if (client.available()) {
+      char c = client.read();
+      header += c;
 
-            
+      if (c == '\n') {
+        // Fin del encabezado HTTP
+        if (currentLine.length() == 0) {
+
+          // 🔹 Endpoint /temp → devuelve solo la temperatura
+          if (header.indexOf("GET /temp") >= 0) {
             client.println("HTTP/1.1 200 OK");
-            client.println("Content-type:text/html");
+            client.println("Content-type:text/plain");
             client.println("Connection: close");
             client.println();
+            client.printf("%.2f", temperatura);
+            break;
+          }
 
-            // ====== INTERFAZ HTML Y CSS ======
-            client.println(R"rawliteral(
+          // 🔹 Control LED
+          if (header.indexOf("GET /ON") >= 0) {
+            ledEncendido = true;
+            digitalWrite(ledPin, LOW); // encendido
+          } else if (header.indexOf("GET /OFF") >= 0) {
+            ledEncendido = false;
+            digitalWrite(ledPin, HIGH); // apagado
+          }
+
+          // 🔹 Página principal
+          client.println("HTTP/1.1 200 OK");
+          client.println("Content-type:text/html");
+          client.println("Connection: close");
+          client.println();
+
+          client.println(R"rawliteral(
 <!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Control LED Amarillas</title>
+<title>Monitoreo de temperatura - Amarillas</title>
 <style>
-  body {
-    margin: 0;
-    font-family: 'Segoe UI', sans-serif;
-    background: linear-gradient(145deg, #0d0d0d, #1a1a1a);
-    color: white;
-    text-align: center;
-  }
-  .container {
-    padding: 30px;
-  }
-  h1 {
-    font-size: 2em;
-    color: #f0f0f0;
-    margin-bottom: 10px;
-  }
-  .led-status {
-    margin: 20px 0;
-    font-size: 1.2em;
-    color: #c0c0c0;
-  }
-  .btn {
-    display: inline-block;
-    padding: 15px 40px;
-    margin: 15px;
-    font-size: 1em;
-    border: none;
-    border-radius: 50px;
-    cursor: pointer;
-    transition: all 0.3s;
-  }
-  .btn-on {
-    background: #333;
-    color: #fefefe;
-    box-shadow: 0 0 10px #444;
-  }
-  .btn-on:hover {
-    
-    background: #555;
-  }
-  .btn-off {
-    background: #fefefe;
-    color: #0d0d0d;
-    box-shadow: 0 0 10px #fefefe;
-    
-  }
-  .btn-off:hover {
-    background: #c0c0c0;
-  }
-  footer {
-    margin-top: 40px;
-    color: #777;
-    font-size: 0.8em;
-  }
+  body { margin: 0; font-family: Arial; background: #0b1220; color: #fff; text-align: center; padding: 20px; }
+  h1 { color: #5ec8f5; margin-bottom: 30px; }
+  .temp-display { font-size: 80px; font-weight: bold; color: #ff4040; }
+  .alert { margin: 10px 0; padding: 5px 15px; border-radius: 10px; display: inline-block; background: #ff4040; color: #fff; font-weight: bold; }
+  .ok { background: #12b981; }
+  .update-text { font-size: 14px; color: #aaa; margin-top: 10px; }
+  .system-status { margin-top: 40px; text-align: left; display: inline-block; background: #111a2f; padding: 20px; border-radius: 10px; width: 360px; }
+  .status-row { display: flex; justify-content: space-between; margin: 8px 0; font-size: 18px; }
+  .status-label { color: #5ec8f5; font-weight: bold; }
+  .status-value { color: #ff4040; font-weight: bold; }
+  .status-ok { color: #12b981; }
+  .buttons { margin-top: 20px; display: flex; gap: 10px; justify-content: center; }
+  button { padding: 10px 20px; border: none; border-radius: 8px; cursor: pointer; font-size: 16px; font-weight: bold; }
+  .btn-on { background: #12b981; color: #fff; }
+  .btn-off { background: #1e90ff; color: #fff; }
+  footer { margin-top: 40px; color: #777; font-size: 0.8em; }
 </style>
+<script>
+  // 🔁 Actualiza la temperatura cada 5 segundos sin recargar
+  setInterval(() => {
+    fetch('/temp')
+      .then(r => r.text())
+      .then(temp => {
+        document.getElementById('temp').innerHTML = temp + ' °C';
+      });
+  }, 5000);
+</script>
 </head>
 <body>
-  <div class="container">
-    <h1>💡Control LED</h1>
-    <div class="led-status">
-      Estado actual: <strong>)rawliteral");
-
-            // Muestra el estado del LED
-            if (digitalRead(led)) {
-              client.println("Apagado</strong>");
-            } else {
-              client.println("Encendido</strong>");
-            }
-
-            // Botones
-            client.println(R"rawliteral(
-    </div>
-    <a href="/ON"><button class="btn btn-on">Apagar</button></a>
-    <a href="/OFF"><button class="btn btn-off">Encender</button></a>
-    <footer>Dev Amarillas 💻</footer>
-  </div>
-</body>
-</html>
+  <h1>Monitoreo y control de temperatura</h1>
 )rawliteral");
 
-            client.println();
-            break;
-          } else {
-            currentLine = "";
-          }
-        } else if (c != '\r') {
-          currentLine += c;
-        }
+          client.printf("<div id='temp' class='temp-display'>%.1f °C</div>", temperatura);
+
+          if (temperatura >= umbral)
+            client.println("<div class='alert'>¡Temperatura ALTA!</div>");
+          else
+            client.println("<div class='alert ok'>Temperatura Normal</div>");
+
+          client.println("<div class='update-text'>Actualización cada 5 seg</div>");
+          client.println("<div class='system-status'>");
+
+          client.println("<div class='status-row'><div class='status-label'>Estado LED</div>");
+          if (ledEncendido)
+            client.println("<div class='status-ok'>Encendido</div>");
+          else
+            client.println("<div class='status-value'>Apagado</div>");
+          client.println("</div>");
+
+          client.printf("<div class='status-row'><div class='status-label'>Umbral Alerta</div><div class='status-ok'>%.1f °C</div></div>", umbral);
+          client.println("<div class='buttons'>");
+          client.println("<a href='/ON'><button class='btn-on'>Encender LED</button></a>");
+          client.println("<a href='/OFF'><button class='btn-off'>Apagar LED</button></a>");
+          client.println("</div>");
+          client.println("</div>");
+          client.println("<footer>🌡️ Proyecto IoT Amarillas</footer>");
+          client.println("</body></html>");
+          client.println();
+          break;
+        } else currentLine = "";
+      } else if (c != '\r') {
+        currentLine += c;
       }
     }
-    client.stop();
-    Serial.println("🔌 Cliente desconectado\n");
   }
+  client.stop();
+  delay(500);
 }
